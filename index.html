@@ -282,7 +282,7 @@ function renderBody(txt){
     let m;
     if((m=l.match(/^#{1,4}\s+(.+)$/))){flush();closeL();out+="<h3>"+inl(m[1])+"</h3>";continue}
     if(/^\*\*[^*]{1,80}\*\*:?$/.test(l)){flush();closeL();out+="<h3>"+inl(l.replace(/:$/,""))+"</h3>";continue}
-    if((m=l.match(/^(?:[-•·◦▪●*–—])\s+(.+)$/))){flush();openL("ul");out+="<li>"+inl(m[1])+"</li>";continue}
+    if((m=l.match(/^(?:[-•·◦▪●■□○✓➢➤►*–—\uF000-\uF0FF]|o(?=\s))\s+(.+)$/))){flush();openL("ul");out+="<li>"+inl(m[1])+"</li>";continue}
     if((m=l.match(/^\d{1,2}[.)]\s+(.+)$/))){flush();openL("ol");out+="<li>"+inl(m[1])+"</li>";continue}
     if(l.startsWith("> ")){flush();closeL();out+="<blockquote>"+inl(l.slice(2))+"</blockquote>";continue}
     closeL();para.push(l)}
