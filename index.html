@@ -160,7 +160,7 @@ mark{background:var(--now-soft);color:inherit;border-radius:4px;padding:0 2px;bo
 .reader{font:400 calc(20px*var(--read))/1.75 var(--serif);max-width:62ch}
 .reader p{margin:0 0 .95em}
 .reader h3{font:800 calc(20px*var(--read))/1.3 var(--sans);margin:1.3em 0 .4em;color:var(--acc)}
-.reader ul{margin:0 0 1em;padding-inline-start:1.3em}
+.reader ul,.reader ol{margin:0 0 1em;padding-inline-start:1.3em}
 .reader li{margin:.25em 0}
 .reader blockquote{margin:1.1em 0;padding:.6em 1em;border-inline-start:4px solid var(--now);background:var(--now-soft);border-radius:8px;font-family:var(--sans);font-size:calc(17.5px*var(--read));line-height:1.6}
 .reader b{font-weight:700}
@@ -273,16 +273,56 @@ function findStop(id){const t=trip();for(let di=0;di<t.days.length;di++){const s
 /* ---------- תוכן: טקסט פשוט ל-HTML ---------- */
 function inl(s){return esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>")}
 function renderBody(txt){
-  const lines=String(txt||"").replace(/\r/g,"").split("\n");let out="",ul=false,para=[];
+  const lines=String(txt||"").replace(/\r/g,"").split("\n");let out="",lt=null,para=[];
   const flush=()=>{if(para.length){out+="<p>"+para.map(inl).join("<br>")+"</p>";para=[]}};
-  const closeUl=()=>{if(ul){out+="</ul>";ul=false}};
+  const closeL=()=>{if(lt){out+="</"+lt+">";lt=null}};
+  const openL=t=>{if(lt!==t){closeL();out+="<"+t+">";lt=t}};
   for(const raw of lines){const l=raw.trim();
-    if(!l){flush();closeUl();continue}
-    if(l.startsWith("## ")){flush();closeUl();out+="<h3>"+inl(l.slice(3))+"</h3>";continue}
-    if(l.startsWith("- ")){flush();if(!ul){out+="<ul>";ul=true}out+="<li>"+inl(l.slice(2))+"</li>";continue}
-    if(l.startsWith("> ")){flush();closeUl();out+="<blockquote>"+inl(l.slice(2))+"</blockquote>";continue}
-    closeUl();para.push(l)}
-  flush();closeUl();return out}
+    if(!l){flush();closeL();continue}
+    let m;
+    if((m=l.match(/^#{1,4}\s+(.+)$/))){flush();closeL();out+="<h3>"+inl(m[1])+"</h3>";continue}
+    if(/^\*\*[^*]{1,80}\*\*:?$/.test(l)){flush();closeL();out+="<h3>"+inl(l.replace(/:$/,""))+"</h3>";continue}
+    if((m=l.match(/^(?:[-•·◦▪●*–—])\s+(.+)$/))){flush();openL("ul");out+="<li>"+inl(m[1])+"</li>";continue}
+    if((m=l.match(/^\d{1,2}[.)]\s+(.+)$/))){flush();openL("ol");out+="<li>"+inl(m[1])+"</li>";continue}
+    if(l.startsWith("> ")){flush();closeL();out+="<blockquote>"+inl(l.slice(2))+"</blockquote>";continue}
+    closeL();para.push(l)}
+  flush();closeL();return out}
+
+/* הדבקה מ-Word / Google Docs / אתרים: המרה לפורמט של האפליקציה */
+function htmlToMarkup(html){
+  const doc=new DOMParser().parseFromString(html,"text/html"),out=[];
+  const bold=el=>{const fw=(el.style&&el.style.fontWeight)||"";if(fw){if(fw==="normal")return false;return fw==="bold"||fw==="bolder"||parseInt(fw,10)>=600}return el.tagName==="B"||el.tagName==="STRONG"};
+  const BL="p,div,ul,ol,li,h1,h2,h3,h4,h5,h6,table,tr,blockquote";
+  const strip=s=>s.replace(/\*\*/g,"");
+  function inline(n,skipLists){
+    if(n.nodeType===3)return n.nodeValue.replace(/\s+/g," ");
+    if(n.nodeType!==1)return"";
+    const t=n.tagName;if(t==="BR")return"\n";if(t==="STYLE"||t==="SCRIPT")return"";
+    if(skipLists&&(t==="UL"||t==="OL"))return"";
+    const inner=[...n.childNodes].map(k=>inline(k,skipLists)).join("");
+    if(bold(n)&&inner.trim()){const s=strip(inner),lead=s.match(/^\s*/)[0],trail=s.match(/\s*$/)[0];return lead+"**"+s.trim()+"**"+trail}
+    return inner}
+  function list(el,ordered,depth){let i=0;
+    for(const li of el.children){if(li.tagName!=="LI")continue;i++;
+      const txt=inline(li,true).replace(/\s+/g," ").trim();
+      if(txt)out.push((ordered?i+". ":"- ")+txt);
+      for(const sub of li.children)if(sub.tagName==="UL"||sub.tagName==="OL")list(sub,sub.tagName==="OL",depth+1)}
+    out.push("")}
+  function block(el){
+    for(const n of el.childNodes){
+      if(n.nodeType===3){const t=n.nodeValue.replace(/\s+/g," ").trim();if(t)out.push(t);continue}
+      if(n.nodeType!==1)continue;const t=n.tagName;
+      if(t==="STYLE"||t==="SCRIPT"||t==="META")continue;
+      if(/^H[1-6]$/.test(t)){const x=strip(inline(n)).replace(/\s+/g," ").trim();if(x){out.push("## "+x);out.push("")}continue}
+      if(t==="UL"||t==="OL"){list(n,t==="OL",0);continue}
+      if(t==="BLOCKQUOTE"){const x=inline(n).replace(/\s+/g," ").trim();if(x){out.push("> "+x);out.push("")}continue}
+      if(n.querySelector(BL)){block(n);continue}
+      if(/^(P|DIV|TR|TD|TH|LI|TABLE|BODY|SPAN|B|STRONG|FONT)$/.test(t)||true){
+        const x=inline(n).split("\n").map(s=>s.replace(/\s+/g," ").trim()).filter(Boolean);
+        if(x.length===1&&/^\*\*[^*]+\*\*$/.test(x[0])&&x[0].length<90){out.push("## "+strip(x[0]));out.push("")}
+        else if(x.length){x.forEach(s=>out.push(s));out.push("")}}}}
+  block(doc.body);
+  return out.join("\n").replace(/\n{3,}/g,"\n\n").trim()}
 
 /* ---------- פעולות על נתונים ---------- */
 function moveStop(id,toDay,toIdx){
@@ -538,7 +578,7 @@ function editPage(p){
   if(p.type==="editstop"){title=p.isNew?"תחנה חדשה":"עריכת תחנה";
     body=fld("title","שם התחנה",d.title)+`<div class="two">${fld("time","שעת התחלה מתוכננת",d.time,{t:"time"})}${fld("dur","משך (בדקות)",d.dur,{t:"number",ph:"60"})}</div>`+fld("kind","סוג",d.kind,{t:"select",opts:Object.entries(KINDS).map(([k,v])=>[k,v[0]])})+`<label class="fixed"><input type="checkbox" data-f="fixed" ${d.fixed?"checked":""}><span><b>שעה קבועה</b><small>למשל הזמנה מראש. התחנה לא תזוז כשמקדימים, ותוצג "מאחרים" אם מאחרים אליה.</small></span></label>`
      +fld("summary","משפט פתיחה",d.summary,{hint:"מופיע בכרטיס ובראש העמוד"})
-     +fld("body","תוכן ההדרכה",d.body,{t:"area",rows:12,hint:"שורה ריקה מפרידה בין פסקאות. כותרת: ‎## כותרת‎. רשימה: ‎- פריט‎. הערה למדריך: ‎> טקסט‎. הדגשה: ‎**טקסט**‎"})
+     +fld("body","תוכן ההדרכה",d.body,{t:"area",rows:12,hint:"הדבקה מ-Word או Google Docs שומרת כותרות, הדגשות ורשימות. ידנית: ‎## כותרת‎, ‎- פריט‎, ‎> הערה למדריך‎, ‎**הדגשה**‎"})
      +fld("map","קישור למפה",d.map,{t:"url",dir:"ltr",ph:"https://maps.app.goo.gl/..."})
      +`<div class="lk"><div class="lkl">מבואות והדרכות כלליות לתחנה</div>${(trip().intros||[]).length?(trip().intros||[]).map(x=>`<label class="fixed" style="margin-bottom:8px"><input type="checkbox" data-link="${x.id}" ${(d.links||[]).includes(x.id)?"checked":""}><span><b>${esc(x.title)}</b></span></label>`).join(""):'<span class="hint">אין עדיין מבואות. מוסיפים בלשונית "מבואות", ואז אפשר לקשר אותם לתחנה.</span>'}</div>`
      +draftGallery(d)+photoBtns
@@ -664,6 +704,11 @@ function saveEdit(){
 function addTask(){const t=trip(),d=t.days[selDay(t)],i=$("#newtask"),v=(i&&i.value||"").trim();if(!v){i&&i.focus();return}
   (d.tasks=d.tasks||[]).push({id:uid(),text:v,done:false});save();render();const n=$("#newtask");n&&n.focus()}
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.classList&&e.target.classList.contains("tt")){e.preventDefault();e.target.blur();return}if(e.key==="Enter"&&e.target.id==="newtask"){e.preventDefault();addTask()}});
+document.addEventListener("paste",e=>{const tg=e.target;
+  if(!(tg&&tg.tagName==="TEXTAREA"&&tg.dataset&&tg.dataset.f==="body"))return;
+  const h=e.clipboardData&&e.clipboardData.getData("text/html");if(!h||!/<(b|strong|h[1-6]|ul|ol|li|p|div|span)\b/i.test(h))return;
+  const m=htmlToMarkup(h);if(!m)return;e.preventDefault();
+  tg.setRangeText(m,tg.selectionStart,tg.selectionEnd,"end");tg.dispatchEvent(new Event("input",{bubbles:true}))});
 document.addEventListener("input",e=>{const tg=e.target;
   if(tg.id==="q"&&U.page&&U.page.type==="search"){U.page.q=tg.value;$("#sres").innerHTML=searchHTML();return}
   if(tg.classList&&(tg.classList.contains("tt")||tg.classList.contains("sn"))){tg.style.height="auto";tg.style.height=tg.scrollHeight+"px"}
